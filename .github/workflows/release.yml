@@ -1,0 +1,87 @@
+name: release
+
+# Push a tag such as v0.1.0: the tests run, the binaries are built for four platforms and attached to the GitHub Release of that tag.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04   # Ubuntu 24.04 series; the ffmpeg is whatever apt installs there (6.1.x when written; the version is printed by the next step)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install ffmpeg (the tests make their own test video and audio with it)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg && ffmpeg -version | head -1
+      - run: cargo test --locked
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: video_check-macos-arm64
+            exe: video_check
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: video_check-macos-x86_64
+            exe: video_check
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            asset: video_check-linux-x86_64
+            exe: video_check
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: video_check-windows-x86_64.exe
+            exe: video_check.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Name the file
+        shell: bash
+        run: cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach the four files to a DRAFT Release, then publish it (a half-attached Release is never public)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          files="dist/video_check-macos-arm64 dist/video_check-macos-x86_64 dist/video_check-linux-x86_64 dist/video_check-windows-x86_64.exe"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # only a DRAFT is ever touched again: a published Release is left as it is (fix it with a new tag)
+            if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != "true" ]; then
+              echo "Release $TAG is already published: not changed. Release the fix under a new tag." >&2
+              exit 1
+            fi
+            gh release upload "$TAG" $files --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" $files --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" --generate-notes
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

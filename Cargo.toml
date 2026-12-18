@@ -1,0 +1,39 @@
+[package]
+name = "video_check"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Finishing checks for a rendered video: loudness (-14 LUFS), flashing light (ITU-R BT.1702 / WCAG 2.3.1), standing-still share. Calls ffmpeg and ffprobe."
+readme = "README.md"
+keywords = ["video", "ffmpeg", "loudness", "accessibility", "lufs"]
+categories = ["command-line-utilities", "multimedia::video"]
+
+[lib]
+name = "video_check"
+path = "src/lib.rs"
+
+[[bin]]
+name = "video_check"
+path = "src/main.rs"
+
+[dependencies]
+regex = "1"
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+signal-hook = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+ctrlc = { version = "3", features = ["termination"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+
+# the tests decode and count real frames: keep them fast
+[profile.dev]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
